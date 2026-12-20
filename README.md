@@ -2,6 +2,12 @@
 
 A local dashboard for checking your public IPv4 and IPv6 addresses after a network or VPN change.
 
+## Dashboard preview
+
+![Connection Check showing IPv4 and IPv6 results, a 15-minute auto-check schedule, and manual and automatic check history](docs/images/dashboard.png)
+
+The preview uses example IP addresses.
+
 ## Quick start
 
 With Node.js 20 or newer, run this from the project folder on Windows, Linux, or macOS. Connection Check detects the OS that runs Node and displays it in the dashboard.

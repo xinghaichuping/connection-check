@@ -2,23 +2,25 @@
 
 ## Set up and start
 
-1. Get a copy of the repository in your workspace. For a new Git checkout, authenticate to GitHub with an account that has access, then run the following from the parent folder where you want to place it.
+1. For a new checkout, open a terminal in the directory where you want to keep the project and run these commands. If you already have a copy, open its project folder.
 
    ```sh
    git clone https://github.com/xinghaichuping/connection-check.git
    cd connection-check
    ```
 
-2. From the project folder, confirm Node.js is available and start the dashboard. The same commands work in Windows Command Prompt or PowerShell and in a Linux or macOS terminal. Node.js 20 or newer is required. There are no packages to install.
+2. Run these commands from the folder containing `server.mjs`. They work in Windows Command Prompt (CMD), PowerShell, and Linux or macOS terminals. Node.js 20 or newer is required. There are no packages to install.
 
    ```sh
    node --version
    node server.mjs
    ```
 
-3. Leave the server terminal open. Open [http://127.0.0.1:4876/](http://127.0.0.1:4876/) or use the URL printed in the terminal. Use the displayed `127.0.0.1` address. **Server OS** reports where Node is running. For example, a server started in Ubuntu under WSL reports Linux.
+3. Keep the server terminal open and visit [http://127.0.0.1:4876/](http://127.0.0.1:4876/). If you set a different port, use the URL printed in the terminal. The dashboard is available on the machine running Node. **Server OS** shows the OS of the service. A server started in Ubuntu under WSL reports Linux.
 
-## Run a check
+See the [dashboard preview](../README.md#dashboard-preview) for the location of the address cards, schedule, and history.
+
+## Run a manual check
 
 - Select **Check connection**. Check once before switching networks or connecting to a VPN, then check again afterward to compare addresses.
 - Read the IPv4 and IPv6 cards separately. **Verified** means the lookup service returned an address for that protocol. The displayed time measures that request.
@@ -27,57 +29,75 @@
 
 ## Schedule automatic checks
 
-1. In **Automatic checks**, enter a whole number from 1 to 1440 in **Interval (minutes)**. Select **Save interval**. The default is 15 minutes.
-2. Turn on **Auto-check**. The first check is due after one interval. The service schedules the next one after the previous automatic check finishes. Manual checks leave the schedule in place.
-3. Turn off **Auto-check** to cancel future automatic checks. A check already running can finish.
+1. Under **Automatic checks**, set **Interval (minutes)** to a whole number from 1 to 1,440. Select **Save interval** if you change it. The default is 15 minutes.
+2. Turn on **Auto-check**. The dashboard shows **Next check**. The first check is due after one interval, and each following interval starts when the previous automatic check finishes. Saving a new interval updates the schedule. Manual checks leave it in place.
+3. Look for **Automatic** entries in **Check history**. Turn off **Auto-check** to cancel future checks. A check already running can finish.
 
-The schedule runs in the Node service, so it continues with the browser closed. It pauses when the service stops or the computer sleeps. A restarted service uses the saved setting and starts a new interval when auto-check is on. Checks missed while the service was stopped are skipped.
+Auto-check starts off on a fresh setup. It continues with the browser closed as long as the service is running and the computer is awake. When the service restarts, it restores the saved switch and interval. If the switch is on, the service starts a new interval and skips checks that were due while it was stopped.
 
-## Verify, stop, and restart
+## Stop and restart
 
-To confirm the default dashboard is responding from PowerShell, run this in a second terminal. A value of `200` means the page is available. To verify the upstream lookups, use **Check connection** in the browser.
+Select **Close service** and confirm, or press **Ctrl+C** in the terminal where you started it. **Close service** also works if the Node process was started in the background. A lookup already running can finish before the service exits. Stopping the service preserves saved checks.
 
-```powershell
-(Invoke-WebRequest -Uri 'http://127.0.0.1:4876/' -UseBasicParsing).StatusCode
+Run `node server.mjs` from the project folder to restart. When the terminal prints the dashboard URL, reload that page.
+
+### Find the background process in Windows CMD
+
+If you cannot open the dashboard, find the PID at the end of the `LISTENING` row. Substitute your port if you changed it.
+
+```cmd
+netstat -ano -p tcp | findstr /C:"127.0.0.1:4876 "
 ```
 
-Select **Close service** in the dashboard, then confirm. This stops the local Connection Check process, including when it was started in the background. A lookup already in progress can finish before the process exits. Manual checks stay in the browser, and saved automatic results stay on disk.
+Open **Task Manager → Details**, locate that PID, and verify its **Command line** column points to this project's `server.mjs`. Right-click a column heading and choose **Select columns** if you need to show **Command line**. You can then use **End task** on that row. The PID may change each time you start the service.
 
-To restart, run `node server.mjs` again from the project folder. Refresh the browser once the terminal says Connection Check is ready.
+### Find the background process on Linux
 
-Press **Ctrl+C** in the server terminal if you prefer to stop it there. If the dashboard is unavailable and the process is in the background on Windows, find the process listening on the dashboard port.
+If the dashboard is unavailable and you started the service in the background, run these commands. Replace `12345` with the PID from the first command.
 
-```powershell
-$listener = Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort 4876 -State Listen -ErrorAction SilentlyContinue
-if ($listener) {
-    Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($listener.OwningProcess)" |
-        Select-Object ProcessId, Name, CommandLine
-}
+```bash
+ss -ltnp 'sport = :4876'
+ps -p 12345 -o pid,args
 ```
 
-After confirming that the command line points to your copy of `server.mjs`, run `Stop-Process -Id $listener.OwningProcess` in the same PowerShell window. If you use a different dashboard port, substitute it in the lookup command.
+Once the command line identifies your Connection Check instance, use `kill -TERM 12345` with its PID. If you launched it with a relative path and have multiple instances, verify the script using `readlink /proc/12345/cwd` and the listening port.
 
 ## Use another port
 
-If port 4876 is busy, choose a free port. This PowerShell example starts the dashboard on port 4877.
+If port 4876 is in use, choose a free port. These examples use 4877.
+
+**Windows CMD**
+
+```cmd
+set "CONNECTION_CHECK_PORT=4877"
+node server.mjs
+```
+
+**PowerShell**
 
 ```powershell
 $env:CONNECTION_CHECK_PORT = '4877'
 node server.mjs
 ```
 
-Open [http://127.0.0.1:4877/](http://127.0.0.1:4877/). After stopping the server, clear the variable with `Remove-Item -LiteralPath Env:\CONNECTION_CHECK_PORT` to restore the default for the current terminal.
+**Bash**
 
-In Bash, run `CONNECTION_CHECK_PORT=4877 node server.mjs` to apply the setting to that launch.
+```bash
+CONNECTION_CHECK_PORT=4877 node server.mjs
+```
+
+Open [http://127.0.0.1:4877/](http://127.0.0.1:4877/). After you stop the service, restore the default in the same Windows CMD window with `set "CONNECTION_CHECK_PORT="` or in PowerShell with `Remove-Item -LiteralPath Env:\CONNECTION_CHECK_PORT`. The Bash example sets the port for one launch.
 
 ## History and privacy
 
-- The dashboard shows the latest 20 checks across the two sources. The browser saves up to 20 manual checks for its browser profile and dashboard port. If browser storage is unavailable, its manual checks last only while the tab is open.
+- The dashboard shows up to 20 recent checks across both sources, newest first. The browser saves up to 20 manual checks for that browser profile and dashboard port. If browser storage is unavailable, manual checks last while the tab is open.
 - The service saves the switch, interval, and up to 20 automatic checks in `.connection-check/auto-check-<port>.json` inside the project. Git ignores that directory. Set `CONNECTION_CHECK_DATA_DIR` to choose another writable directory. Use the same port and data directory to restore the same schedule and results.
 - Select **Clear history** and confirm while the service is running to remove this browser’s manual checks and the saved automatic results for that service. Clearing history leaves the schedule in place.
-- Every manual or automatic check contacts `icanhazip.com` over HTTPS. The service sees the address used to reach it. Automatic requests only happen while the switch is on.
+- Each check contacts `icanhazip.com` over HTTPS. The lookup provider sees the IP address used to reach it. Keep local check history out of commits and use example addresses or hide real addresses when sharing screenshots.
 
 ## Troubleshooting
+
+To check whether the page is available, run `curl.exe -I http://127.0.0.1:4876/` in Windows CMD or PowerShell, or `curl -I http://127.0.0.1:4876/` in a Linux or macOS terminal. Look for `200 OK`. To test the external lookups, select **Check connection** in the dashboard.
 
 | Symptom | What to check |
 | --- | --- |
