@@ -31,6 +31,15 @@ export function addCheck(history, check) {
   return [check, ...history.filter((item) => item.checkedAt !== check.checkedAt)].slice(0, historyLimit);
 }
 
+export function mergeHistory(manual, automatic) {
+  const combined = new Map();
+  for (const check of manual) combined.set(check.checkedAt, { ...check, source: "manual" });
+  for (const check of automatic) combined.set(check.checkedAt, { ...check, source: "automatic" });
+  return [...combined.values()]
+    .sort((first, second) => Date.parse(second.checkedAt) - Date.parse(first.checkedAt))
+    .slice(0, historyLimit);
+}
+
 export function getChange(history, index, family) {
   const current = history[index]?.addresses[family];
   if (current?.status !== "verified") return null;

@@ -1,4 +1,5 @@
 node_modules/
+.connection-check/
 coverage/
 .env
 .env.*

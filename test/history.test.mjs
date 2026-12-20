@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addCheck, decodeHistory, getChange, historyLimit } from "../public/history.mjs";
+import { addCheck, decodeHistory, getChange, historyLimit, mergeHistory } from "../public/history.mjs";
+
+test("merges manual and automatic results in time order without duplicate checks", () => {
+  const first = check(1, "203.0.113.6");
+  const second = check(2, "203.0.113.7");
+  const third = check(3, "203.0.113.7");
+  const history = mergeHistory([second, first], [third, second]);
+  assert.deepEqual(history.map(({ checkedAt, source }) => [checkedAt, source]), [
+    [third.checkedAt, "automatic"], [second.checkedAt, "automatic"], [first.checkedAt, "manual"],
+  ]);
+  assert.equal(getChange(history, 0, "ipv4"), "unchanged");
+  assert.equal(getChange(history, 1, "ipv4"), "changed");
+});
 
 function check(minute, ipv4 = "203.0.113.16", ipv6 = "2001:db8::1") {
   function result(address) {

@@ -28,19 +28,32 @@
         <p class="intro-text">See the IPv4 and IPv6 addresses this device presents to the lookup service, and track when they change.</p>
       </div>
       <div class="intro-actions">
-        <button id="run-check" class="button primary" type="button" disabled>
-          <svg class="refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 7v5h-5M4 17v-5h5"/>
-            <path d="M6.1 7.5A7 7 0 0 1 18 6.7l2 2.3M4 15l2 2.3a7 7 0 0 0 11.9-.8"/>
-          </svg>
-          <span>Check connection</span>
-        </button>
+        <div class="service-controls">
+          <button id="run-check" class="button primary" type="button" disabled>
+            <svg class="refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 7v5h-5M4 17v-5h5"/>
+              <path d="M6.1 7.5A7 7 0 0 1 18 6.7l2 2.3M4 15l2 2.3a7 7 0 0 0 11.9-.8"/>
+            </svg>
+            <span>Check connection</span>
+          </button>
+          <button id="close-service" class="button service-close" type="button" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v8"/>
+              <path d="M6.7 6.7a8 8 0 1 0 10.6 0"/>
+            </svg>
+            <span>Close service</span>
+          </button>
+        </div>
         <p id="last-check" class="last-check">No checks yet</p>
       </div>
     </section>
 
     <noscript><p class="notice">Enable JavaScript to run a connection check.</p></noscript>
     <p id="notice" class="notice" role="alert" hidden></p>
+    <div id="shutdown-notice" class="notice shutdown-notice" tabindex="-1" hidden>
+      <p><strong>Connection Check is shutting down.</strong></p>
+      <p>To start it again, run <code>node server.mjs</code> from the project folder and refresh this page.</p>
+    </div>
     <p id="announcer" class="sr-only" role="status" aria-atomic="true"></p>
 
     <div class="address-grid" id="addresses" role="group" aria-label="Latest results">
@@ -109,12 +122,40 @@
       </article>
     </div>
 
+    <section class="schedule" aria-labelledby="schedule-title">
+      <div class="schedule-heading">
+        <div>
+          <p class="eyebrow">Monitoring</p>
+          <h2 id="schedule-title">Automatic checks</h2>
+          <p class="schedule-description">Checks continue while the local service is running, even with the browser closed.</p>
+        </div>
+        <div class="schedule-controls">
+          <label class="schedule-toggle" for="schedule-enabled">
+            <input id="schedule-enabled" type="checkbox" role="switch" disabled>
+            <span>Auto-check</span>
+          </label>
+          <form id="schedule-form">
+            <div class="interval-field">
+              <label for="schedule-interval">Interval (minutes)</label>
+              <input id="schedule-interval" type="number" inputmode="numeric" min="1" max="1440" step="1" value="15" required disabled>
+            </div>
+            <button id="save-interval" class="button secondary" type="submit" disabled>Save interval</button>
+          </form>
+        </div>
+      </div>
+      <p id="schedule-error" class="notice schedule-error" role="alert" hidden></p>
+      <div class="schedule-footer">
+        <p id="schedule-status">Loading the schedule…</p>
+        <p id="server-platform" hidden></p>
+      </div>
+    </section>
+
     <section class="history" aria-labelledby="history-title">
       <div class="history-heading">
         <div>
           <p class="eyebrow">Activity</p>
           <h2 id="history-title">Check history</h2>
-          <p id="history-description">The last 20 checks are saved in this browser.</p>
+          <p id="history-description">Showing up to 20 checks. Manual checks are saved in this browser and automatic checks on this device.</p>
         </div>
         <button id="clear-history" class="button secondary" type="button" disabled>Clear history</button>
       </div>
@@ -140,10 +181,18 @@
 
   <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description">
     <h2 id="clear-title">Clear check history?</h2>
-    <p id="clear-description">This removes all saved checks from this browser.</p>
+    <p id="clear-description">This removes this browser’s manual checks and the automatic checks saved by the service. Your schedule stays the same.</p>
     <div class="dialog-actions">
       <button class="button secondary" id="cancel-clear" type="button" autofocus>Cancel</button>
       <button class="button danger" id="confirm-clear" type="button">Clear history</button>
+    </div>
+  </dialog>
+  <dialog id="shutdown-dialog" aria-labelledby="shutdown-title" aria-describedby="shutdown-description">
+    <h2 id="shutdown-title">Close Connection Check?</h2>
+    <p id="shutdown-description">This stops the local Connection Check service. Your saved checks stay in this browser.</p>
+    <div class="dialog-actions">
+      <button class="button secondary" id="cancel-shutdown" type="button" autofocus>Cancel</button>
+      <button class="button danger" id="confirm-shutdown" type="button">Close service</button>
     </div>
   </dialog>
 </body>

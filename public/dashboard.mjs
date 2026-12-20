@@ -1,14 +1,24 @@
-import { addCheck, decodeHistory, families, getChange, historyKey, historyLimit, isCheck } from "./history.mjs";
+import { addCheck, decodeHistory, families, getChange, historyKey, historyLimit, isCheck, mergeHistory } from "./history.mjs";
+import { isScheduleSettings, scheduleDefaults } from "./schedule-settings.mjs";
 
 const runButton = document.querySelector("#run-check");
 const runLabel = runButton.querySelector("span");
+const closeButton = document.querySelector("#close-service");
 const clearButton = document.querySelector("#clear-history");
 const dialog = document.querySelector("#clear-dialog");
+const shutdownDialog = document.querySelector("#shutdown-dialog");
+const shutdownNotice = document.querySelector("#shutdown-notice");
 const historyList = document.querySelector("#history-list");
 const historyDescription = document.querySelector("#history-description");
 const notice = document.querySelector("#notice");
 const announcer = document.querySelector("#announcer");
 const lastCheck = document.querySelector("#last-check");
+const scheduleToggle = document.querySelector("#schedule-enabled");
+const intervalField = document.querySelector("#schedule-interval");
+const saveInterval = document.querySelector("#save-interval");
+const scheduleStatus = document.querySelector("#schedule-status");
+const scheduleError = document.querySelector("#schedule-error");
+const serverPlatform = document.querySelector("#server-platform");
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 const names = { ipv4: "IPv4", ipv6: "IPv6" };
 const changes = { first: "First result", unchanged: "Unchanged", changed: "Address changed" };
@@ -20,11 +30,19 @@ const failures = {
 };
 
 let storage;
+let manualHistory = [];
 let history = [];
 let busy = false;
+let closing = false;
+let schedule = null;
+let scheduleUnavailable = false;
+let readingSchedule = false;
+let writingSchedule = false;
+let scheduleRevision = 0;
+let editingInterval = false;
 try {
   storage = window.localStorage;
-  history = decodeHistory(storage.getItem(historyKey));
+  manualHistory = decodeHistory(storage.getItem(historyKey));
 } catch {
   storage = null;
 }
@@ -53,6 +71,7 @@ function makeTime(date) {
 }
 
 function render() {
+  history = mergeHistory(manualHistory, schedule?.history ?? []);
   const latest = history[0];
   lastCheck.replaceChildren(...(latest ? ["Last checked ", makeTime(latest.checkedAt)] : ["No checks yet"]));
   for (const family of families) {
@@ -74,9 +93,9 @@ function render() {
   }
 
   historyDescription.textContent = storage
-    ? `The last ${historyLimit} checks are saved in this browser.`
-    : `Up to ${historyLimit} checks are kept while this tab is open.`;
-  clearButton.disabled = busy || history.length === 0;
+    ? `Showing up to ${historyLimit} checks. Manual checks are saved in this browser and automatic checks on this device.`
+    : `Showing up to ${historyLimit} checks. Manual checks are kept in this tab and automatic checks on this device.`;
+  updateControls();
   document.querySelector("#history-empty").hidden = history.length > 0;
   historyList.hidden = history.length === 0;
   historyList.replaceChildren(...history.map(renderHistoryRow));
@@ -89,7 +108,10 @@ function renderHistoryRow(check, index) {
   const timeLabel = document.createElement("span");
   timeLabel.className = "eyebrow";
   timeLabel.textContent = "Checked at";
-  timestamp.append(timeLabel, makeTime(check.checkedAt));
+  const source = document.createElement("span");
+  source.className = "history-source";
+  source.textContent = check.source === "automatic" ? "Automatic" : "Manual";
+  timestamp.append(timeLabel, makeTime(check.checkedAt), source);
   row.append(timestamp);
 
   for (const family of families) {
@@ -118,17 +140,155 @@ function renderHistoryRow(check, index) {
   return row;
 }
 
+function updateControls() {
+  runButton.disabled = busy || closing;
+  closeButton.disabled = busy || closing || writingSchedule;
+  clearButton.disabled = busy || closing || writingSchedule || history.length === 0;
+}
+
+function showScheduleError(message = "") {
+  scheduleError.textContent = message;
+  scheduleError.hidden = !message;
+}
+
+function renderSchedule() {
+  const settings = schedule?.settings ?? scheduleDefaults;
+  const disabled = !schedule || scheduleUnavailable || closing || writingSchedule;
+  scheduleToggle.checked = settings.enabled;
+  scheduleToggle.disabled = disabled;
+  intervalField.disabled = disabled;
+  if (!editingInterval) intervalField.value = String(settings.intervalMinutes);
+  saveInterval.disabled = disabled || !editingInterval || intervalField.valueAsNumber === settings.intervalMinutes;
+  serverPlatform.hidden = !schedule;
+  if (schedule) serverPlatform.textContent = `Server OS · ${schedule.platform}`;
+
+  if (closing) scheduleStatus.textContent = "Service is shutting down.";
+  else if (writingSchedule) scheduleStatus.textContent = "Saving changes…";
+  else if (scheduleUnavailable) scheduleStatus.textContent = "Schedule unavailable. Check that the local service is running.";
+  else if (!schedule) scheduleStatus.textContent = "Loading the schedule…";
+  else if (schedule.inProgress) {
+    scheduleStatus.textContent = settings.enabled
+      ? "An automatic check is running."
+      : "Automatic checks are off. The current check is finishing.";
+  } else if (!settings.enabled) scheduleStatus.textContent = "Automatic checks are off.";
+  else if (schedule.nextCheckAt) {
+    scheduleStatus.replaceChildren(
+      ...(schedule.lastError ? [`${schedule.lastError} `] : []),
+      "Next check ", makeTime(schedule.nextCheckAt),
+    );
+  } else scheduleStatus.textContent = "Automatic checks are on.";
+}
+
+function applySchedule(next) {
+  const previous = schedule?.history ?? [];
+  schedule = next;
+  scheduleUnavailable = false;
+  if (previous.length !== next.history.length ||
+      previous.some((check, index) => check.checkedAt !== next.history[index].checkedAt)) render();
+  renderSchedule();
+}
+
+async function requestSchedule(method = "GET", path = "/api/schedule", settings) {
+  const options = { method, signal: AbortSignal.timeout(6000) };
+  if (method !== "GET") {
+    options.mode = "same-origin";
+    options.referrerPolicy = "same-origin";
+    options.headers = { "X-Connection-Check": "schedule" };
+    if (settings) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(settings);
+    }
+  }
+  const response = await fetch(path, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error ?? "The local service could not complete this request.");
+  if (!isScheduleSettings(result.settings) || !Array.isArray(result.history) ||
+      typeof result.platform !== "string" ||
+      (result.nextCheckAt !== null && !Number.isFinite(Date.parse(result.nextCheckAt)))) {
+    throw new Error("The local service returned an invalid schedule.");
+  }
+  return { ...result, history: result.history.filter(isCheck) };
+}
+
+async function refreshSchedule() {
+  if (closing || readingSchedule || writingSchedule) return;
+  readingSchedule = true;
+  const revision = scheduleRevision;
+  try {
+    const next = await requestSchedule();
+    if (revision === scheduleRevision && !closing) applySchedule(next);
+  } catch {
+    if (revision === scheduleRevision && !closing) {
+      scheduleUnavailable = true;
+      renderSchedule();
+    }
+  } finally {
+    readingSchedule = false;
+  }
+}
+
+async function changeSchedule(method, path, settings) {
+  writingSchedule = true;
+  scheduleRevision++;
+  renderSchedule();
+  updateControls();
+  try {
+    return await requestSchedule(method, path, settings);
+  } finally {
+    writingSchedule = false;
+    renderSchedule();
+    updateControls();
+  }
+}
+
+scheduleToggle.addEventListener("change", async () => {
+  if (!schedule || closing || writingSchedule) return;
+  const enabled = scheduleToggle.checked;
+  showScheduleError();
+  try {
+    applySchedule(await changeSchedule("POST", "/api/schedule", {
+      ...schedule.settings, enabled,
+    }));
+    announcer.textContent = enabled ? "Automatic checks are on." : "Automatic checks are off.";
+  } catch (error) {
+    showScheduleError(`Could not update automatic checks. ${error.message}`);
+  }
+  if (document.activeElement === document.body) scheduleToggle.focus();
+});
+
+intervalField.addEventListener("input", () => {
+  editingInterval = true;
+  showScheduleError();
+  renderSchedule();
+});
+
+document.querySelector("#schedule-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!schedule || closing || writingSchedule) return;
+  const settings = { ...schedule.settings, intervalMinutes: intervalField.valueAsNumber };
+  if (!isScheduleSettings(settings)) return;
+  showScheduleError();
+  try {
+    const next = await changeSchedule("POST", "/api/schedule", settings);
+    editingInterval = false;
+    applySchedule(next);
+    announcer.textContent = "Check interval saved.";
+  } catch (error) {
+    showScheduleError(`Could not save the interval. ${error.message}`);
+  }
+  if (document.activeElement === document.body) intervalField.focus();
+});
+
 function setBusy(value) {
   busy = value;
-  runButton.disabled = value;
   runButton.classList.toggle("is-checking", value);
   runLabel.textContent = value ? "Checking…" : "Check connection";
   document.querySelector("#addresses").setAttribute("aria-busy", String(value));
-  clearButton.disabled = value || history.length === 0;
+  updateControls();
 }
 
 runButton.addEventListener("click", async () => {
-  if (busy) return;
+  if (busy || closing) return;
   setBusy(true);
   setNotice();
   announcer.textContent = "Checking IPv4 and IPv6.";
@@ -142,9 +302,9 @@ runButton.addEventListener("click", async () => {
     const result = await response.json();
     if (!isCheck(result)) throw new Error("Invalid check result");
 
-    history = addCheck(history, result);
+    manualHistory = addCheck(manualHistory, result);
     try {
-      storage?.setItem(historyKey, JSON.stringify(history));
+      storage?.setItem(historyKey, JSON.stringify(manualHistory));
     } catch {
       storage = null;
     }
@@ -186,18 +346,61 @@ for (const family of families) {
   });
 }
 
+closeButton.addEventListener("click", () => shutdownDialog.showModal());
+document.querySelector("#cancel-shutdown").addEventListener("click", () => shutdownDialog.close());
+document.querySelector("#confirm-shutdown").addEventListener("click", async () => {
+  if (busy || closing) return;
+  shutdownDialog.close();
+  closing = true;
+  renderSchedule();
+  updateControls();
+  setNotice();
+  announcer.textContent = "Closing Connection Check.";
+
+  try {
+    const response = await fetch("/api/shutdown", {
+      method: "POST",
+      mode: "same-origin",
+      // Keep the browser's Origin header on this local POST.
+      referrerPolicy: "same-origin",
+      headers: { "X-Connection-Check": "close" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (response.status !== 202 || (await response.json()).status !== "shutting_down") {
+      throw new Error("Shutdown not acknowledged");
+    }
+    shutdownNotice.hidden = false;
+    shutdownNotice.focus();
+  } catch {
+    closing = false;
+    renderSchedule();
+    updateControls();
+    setNotice("The dashboard could not confirm shutdown. Check whether the service is still running before trying again.");
+    closeButton.focus();
+  } finally {
+    announcer.textContent = "";
+  }
+});
+
 clearButton.addEventListener("click", () => dialog.showModal());
 document.querySelector("#cancel-clear").addEventListener("click", () => dialog.close());
-document.querySelector("#confirm-clear").addEventListener("click", () => {
+document.querySelector("#confirm-clear").addEventListener("click", async () => {
   dialog.close();
   setNotice();
+  try {
+    applySchedule(await changeSchedule("DELETE", "/api/schedule/history"));
+  } catch {
+    setNotice("The automatic checks could not be cleared. Make sure the local service is running and try again.");
+    clearButton.focus();
+    return;
+  }
   try {
     storage?.removeItem(historyKey);
   } catch {
     storage = null;
     setNotice("History was cleared in this tab. The browser could not remove its saved copy.");
   }
-  history = [];
+  manualHistory = [];
   render();
   announcer.textContent = "Check history cleared.";
   runButton.focus();
@@ -205,9 +408,16 @@ document.querySelector("#confirm-clear").addEventListener("click", () => {
 
 window.addEventListener("storage", (event) => {
   if (event.storageArea !== storage || (event.key !== historyKey && event.key !== null)) return;
-  history = decodeHistory(event.newValue);
+  manualHistory = decodeHistory(event.newValue);
   render();
 });
 
 render();
 setBusy(false);
+void refreshSchedule();
+setInterval(() => {
+  if (document.visibilityState === "visible") void refreshSchedule();
+}, 10000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") void refreshSchedule();
+});
